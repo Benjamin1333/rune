@@ -430,9 +430,17 @@ fn permits_paced(
     } else {
         period.saturating_sub(hw_period.min(period) / 4)
     };
+    // A frame submitted at least half a refresh ahead of its own target reaches the display on
+    // that refresh, so a frame for the next refresh cannot land beside it, however little
+    // time lies between the two submissions. Without this a frame that takes more than half
+    // a period (4.17 ms at 120 Hz) costs the tick after it although it is shown on time.
+    let ahead = matches!(
+        (last, last_target),
+        (Some(submitted), Some(aim)) if submitted + hw_period.min(period) / 2 <= aim
+    );
     now < target
         && last_target.is_none_or(|last| target >= last + min_gap)
-        && last.is_none_or(|last| now.saturating_duration_since(last) >= half)
+        && (ahead || last.is_none_or(|last| now.saturating_duration_since(last) >= half))
 }
 
 fn opportunity_paced(

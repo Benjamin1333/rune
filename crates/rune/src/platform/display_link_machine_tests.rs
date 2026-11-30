@@ -423,7 +423,27 @@ fn late_frames_and_idle_restarts_cannot_catch_up_in_a_burst() {
     assert!(!permits(Some(ms(15)), Some(ms(16)), ms(32), ms(33), period));
     assert!(!permits(Some(ms(15)), Some(ms(32)), ms(32), ms(30), period));
     assert!(permits(Some(ms(15)), Some(ms(16)), ms(32), ms(30), period));
-    assert!(!permits(Some(ms(100)), Some(ms(112)), ms(128), ms(102), period));
+    // Submitted three quarters of a period ahead of its target, the frame is shown on time:
+    // the tick right after it draws (it used to wait, which cost a refresh after every frame
+    // that took more than half a period).
+    assert!(permits(Some(ms(100)), Some(ms(112)), ms(128), ms(102), period));
+    // Submitted less than half a period ahead, it may miss its refresh: the tick waits.
+    assert!(!permits(Some(ms(100)), Some(ms(107)), ms(123), ms(102), period));
+}
+
+#[test]
+fn a_long_frame_that_is_shown_on_time_does_not_cost_the_next_tick() {
+    let t = crate::time::now();
+    let us = |n| t + Duration::from_micros(n);
+    let period = Duration::from_micros(8_333);
+    // 120 Hz, as measured: a frame submitted 6.5 ms ahead of its target, the next tick 3.4 ms
+    // after the submission, aiming one refresh further.
+    assert!(permits(Some(us(10_000)), Some(us(16_500)), us(24_833), us(13_400), period));
+    // 3 ms ahead of its target is less than half a refresh: the old spacing applies.
+    assert!(!permits(Some(us(10_000)), Some(us(13_000)), us(21_333), us(11_400), period));
+    // A frame drawn at once after idle aims at no tick (its target is its own start): the
+    // link's first tick right after it still waits.
+    assert!(!permits(Some(us(10_500)), Some(us(10_000)), us(18_333), us(11_000), period));
 }
 
 #[test]
@@ -456,7 +476,10 @@ fn a_frame_still_on_its_way_to_the_display_waits_for_a_tick() {
     assert_eq!(opportunity(None, Some(ms(100)), Some(ms(100)), ms(112), period), Opportunity::Now);
     assert_eq!(opportunity(None, Some(ms(100)), Some(ms(130)), ms(120), period), Opportunity::Wait);
     assert_eq!(opportunity(None, Some(ms(100)), Some(ms(100)), ms(118), Duration::from_millis(16)), Opportunity::Wait);
-    assert_eq!(opportunity(Some(ms(116)), Some(ms(100)), Some(ms(108)), ms(102), period), Opportunity::Wait);
+    // With a tick: a frame submitted a whole period ahead of its target is shown on time, so
+    // the tick for the next refresh draws; one submitted less than half a period ahead waits.
+    assert_eq!(opportunity(Some(ms(116)), Some(ms(100)), Some(ms(108)), ms(102), period), Opportunity::Tick(ms(116)));
+    assert_eq!(opportunity(Some(ms(111)), Some(ms(100)), Some(ms(103)), ms(102), period), Opportunity::Wait);
 }
 
 /// Runs a continuous animating stream on `core` for `ticks` hardware ticks at `hw_period`,
